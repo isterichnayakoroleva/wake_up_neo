@@ -3,6 +3,7 @@ from src.detection import FaceDetector
 from src.metrics import calculate_ear, calculate_mar, calculate_head_pose, draw_head_pose_axes
 from src.alerts import DrowsinessAlertSystem
 from src.camera import UniversalCamera
+from src.calibration import EARCalibrator
 
 __all__ = [
     "FatigueDecisionMaker",
@@ -14,4 +15,5 @@ __all__ = [
     "draw_head_pose_axes",
     "DrowsinessAlertSystem",
     "UniversalCamera",
+    "EARCalibrator",
 ]

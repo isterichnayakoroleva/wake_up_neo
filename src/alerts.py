@@ -20,14 +20,11 @@ class DrowsinessAlertSystem:
         self.mar_threshold = mar_threshold
         self.consecutive_frames = consecutive_frames
         self.fast_sleep_frames = fast_sleep_frames
-        
         self.pitch_down_threshold = pitch_down_threshold
         self.pitch_up_threshold = pitch_up_threshold
         self.roll_threshold = roll_threshold
         self.yaw_threshold = yaw_threshold
         self.head_consecutive_frames = head_consecutive_frames
-        
-        # Скользящее окно (таймстемпы событий)
         self.window_duration = window_duration
         self.max_yawns_in_window = max_yawns_in_window
         self.max_microsleeps_in_window = max_microsleeps_in_window
@@ -43,6 +40,12 @@ class DrowsinessAlertSystem:
         self.yawn_start_time = None
         self.is_yawning = False
         self.is_microsleeping = False
+
+    def set_ear_threshold(self, ear_threshold: float) -> None:
+        """Обновляет рабочий порог EAR (например, после калибровки)."""
+        if ear_threshold <= 0:
+            raise ValueError(f"ear_threshold должен быть положительным, получено {ear_threshold}")
+        self.ear_threshold = float(ear_threshold)
 
     def process_metrics(self, ear, mar, pitch=None, yaw=None, roll=None, current_time=None):
 
@@ -126,7 +129,6 @@ class DrowsinessAlertSystem:
                 status["yawn_detected"] = True
         else:
             if self.is_yawning:
-                # Фиксируем завершенный зевок, если он длился достаточно долго
                 if self.yawn_start_time and (current_time - self.yawn_start_time) >= 1.5:
                     self.yawn_events.append(current_time)
                 self.is_yawning = False

@@ -5,6 +5,7 @@ from src.metrics import calculate_ear, calculate_mar, calculate_head_pose, draw_
 from src.alerts import DrowsinessAlertSystem
 from src.fatigue_decision import FatigueDecisionMaker, draw_fatigue_binary_indicator
 from src.camera import UniversalCamera
+from src.calibration import EARCalibrator
 
 LEFT_EYE_INDICES = [33, 160, 158, 133, 153, 144]
 RIGHT_EYE_INDICES = [362, 385, 387, 263, 373, 380]
@@ -51,8 +52,13 @@ def main():
         print("Ошибка: Не удалось открыть камеру.")
         return
 
+    calibrator = EARCalibrator(
+        duration_sec=60.0,
+        default_threshold=0.20,
+    )
+
     alert_system = DrowsinessAlertSystem(
-        ear_threshold=0.20,
+        ear_threshold=calibrator.ear_threshold,
         mar_threshold=0.50,
         consecutive_frames=15,
         pitch_down_threshold=18.0,
@@ -64,7 +70,7 @@ def main():
 
     fatigue_decision = FatigueDecisionMaker(
         fps=30.0,
-        ear_threshold=0.20,
+        ear_threshold=calibrator.ear_threshold,
         pitch_down_threshold=18.0,
         mar_threshold=0.50,
         microsleep_duration=1.3,
@@ -75,7 +81,7 @@ def main():
 
     start_time = time.time()
 
-    print("Запуск системы мониторинга... Нажмите 'q' для выхода.")
+    print("Запуск системы мониторинга... Нажмите 'q' для выхода, 'c' для перекалибровки EAR.")
 
     with FaceDetector() as detector:
         while cap.isOpened():
@@ -88,7 +94,8 @@ def main():
             h, w, _ = frame.shape
             scale = min(w / 640.0, h / 480.0)
 
-            timestamp_ms = int((time.time() - start_time) * 1000)
+            now = time.time()
+            timestamp_ms = int((now - start_time) * 1000)
 
             landmarks, matrix = detector.get_face_data(frame, timestamp_ms)
 
@@ -102,16 +109,24 @@ def main():
 
                 pitch, yaw, roll = calculate_head_pose(matrix)
 
+                if calibrator.update(ear, pitch=pitch, yaw=yaw, roll=roll, current_time=now):
+                    alert_system.set_ear_threshold(calibrator.ear_threshold)
+                    fatigue_decision.set_ear_threshold(calibrator.ear_threshold)
+                    print(
+                        f"Калибровка EAR завершена: min={calibrator.ear_min:.3f}, "
+                        f"max={calibrator.ear_max:.3f}, threshold={calibrator.ear_threshold:.3f}"
+                    )
+
                 draw_head_pose_axes(frame, matrix, landmarks)
 
                 is_sleeping = fatigue_decision.process(ear, mar, pitch)
 
-                alerts = alert_system.process_metrics(ear, mar, pitch, yaw, roll)
+                alerts = alert_system.process_metrics(ear, mar, pitch, yaw, roll, current_time=now)
 
                 hud_x = int(15 * scale)
                 hud_y = int(15 * scale)
                 hud_w = int(360 * scale)
-                hud_h = int(185 * scale)
+                hud_h = int(212 * scale)
 
                 hud_overlay = frame.copy()
                 cv2.rectangle(hud_overlay, (hud_x, hud_y), (hud_x + hud_w, hud_y + hud_h), (20, 25, 25), -1)
@@ -128,7 +143,7 @@ def main():
                 ty = hud_y + int(26 * scale)
                 line_step = int(26 * scale)
 
-                cv2.putText(frame, f"EAR: {ear:.2f}", (tx, ty), font, font_scale, (0, 255, 0), text_thick)
+                cv2.putText(frame, f"EAR: {ear:.2f} (thr: {calibrator.ear_threshold:.2f})", (tx, ty), font, font_scale, (0, 255, 0), text_thick)
                 cv2.putText(frame, f"MAR: {mar:.2f}", (tx, ty + line_step), font, font_scale, (0, 255, 0), text_thick)
 
                 if pitch is not None:
@@ -145,6 +160,21 @@ def main():
 
                 cv2.putText(frame, f"Window (60s) - Yawns: {alerts['yawns_in_window']} | Microsleeps: {alerts['microsleeps_in_window']}",
                             (tx, ty + line_step * 5 + int(2 * scale)), font, font_scale_sm, (220, 220, 220), text_thick_sm)
+
+                if calibrator.is_calibrated:
+                    cal_text = f"EAR Cal: OK [{calibrator.ear_min:.2f}..{calibrator.ear_max:.2f}]"
+                    cal_color = (0, 255, 0)
+                elif calibrator.is_started:
+                    pct = int(round(calibrator.get_progress(now) * 100))
+                    rem = int(round(calibrator.get_remaining_seconds(now)))
+                    cal_text = f"EAR Cal: {pct}% ({rem}s left)"
+                    cal_color = (0, 215, 255)
+                else:
+                    cal_text = "EAR Cal: waiting for frontal face..."
+                    cal_color = (0, 215, 255)
+
+                cv2.putText(frame, cal_text,
+                            (tx, ty + line_step * 6 + int(2 * scale)), font, font_scale_sm, cal_color, text_thick_sm)
 
                 alert_y = int(h * 0.58)
                 alert_step = int(48 * scale)
@@ -164,6 +194,13 @@ def main():
                 if alerts["yawn_alert"]:
                     draw_alert_banner(frame, "НЕ ЗЕВАТЬ", alert_y, scale=scale, color=(0, 215, 255), base_font_scale=0.80, base_thickness=2)
             else:
+                if calibrator.update(None, current_time=now):
+                    alert_system.set_ear_threshold(calibrator.ear_threshold)
+                    fatigue_decision.set_ear_threshold(calibrator.ear_threshold)
+                    print(
+                        f"Калибровка EAR завершена: min={calibrator.ear_min:.3f}, "
+                        f"max={calibrator.ear_max:.3f}, threshold={calibrator.ear_threshold:.3f}"
+                    )
                 is_sleeping = fatigue_decision.process(None, None, None)
 
             draw_fatigue_binary_indicator(
@@ -174,8 +211,14 @@ def main():
 
             cv2.imshow('wake up Neo', frame)
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):
                 break
+            elif key == ord('c'):
+                calibrator.reset()
+                alert_system.set_ear_threshold(calibrator.ear_threshold)
+                fatigue_decision.set_ear_threshold(calibrator.ear_threshold)
+                print("Перезапуск калибровки EAR...")
 
     cap.release()
     cv2.destroyAllWindows()

@@ -93,6 +93,12 @@ class FatigueDecisionMaker:
 
         return bool(self.is_alarm_active)
 
+    def set_ear_threshold(self, ear_threshold: float) -> None:
+        """Обновляет рабочий порог EAR (например, после калибровки)."""
+        if ear_threshold <= 0:
+            raise ValueError(f"ear_threshold должен быть положительным, получено {ear_threshold}")
+        self.ear_threshold = float(ear_threshold)
+
     def reset(self) -> None:
         """Сброс всех счетчиков и состояния тревоги."""
         self.eye_closed_frames = 0
@@ -107,6 +113,7 @@ class FatigueDecisionMaker:
         return {
             "is_sleeping": self.is_alarm_active,
             "trigger_source": self.current_trigger_source,
+            "ear_threshold": self.ear_threshold,
             "eye_closed_seconds": self.eye_closed_frames / self.fps,
             "pitch_down_seconds": self.pitch_down_frames_counter / self.fps,
             "combined_seconds": self.combined_frames_counter / self.fps,
